@@ -5,8 +5,9 @@ from typing import Any
 import torch
 import torch.distributed as dist
 from torch import Tensor
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 from transformers import Trainer
+from transformers.trainer_pt_utils import LengthGroupedSampler
 
 from training.transformer.distribute import Distribute
 from training.transformer.training_vocabulary import map_rhythm_symbol_with_position
@@ -53,6 +54,31 @@ class HomrTrainer(Trainer):
             inner = getattr(dataloader, "base_dataloader", dataloader)
             inner.multiprocessing_context = "spawn"
         return dataloader
+
+    def _get_train_sampler(
+        self, train_dataset: Dataset[Any] | None = None
+    ) -> Sampler[int] | None:
+        if self.args.group_by_length:
+            dataset = train_dataset if train_dataset is not None else self.train_dataset
+            lengths = getattr(dataset, "lengths", None)
+            if dataset is not None and lengths is not None:
+                return LengthGroupedSampler(
+                    self.args.train_batch_size * self.args.gradient_accumulation_steps,
+                    dataset=dataset,
+                    lengths=lengths,
+                )
+        return super()._get_train_sampler(train_dataset)
+
+    def _get_eval_sampler(self, eval_dataset: Dataset[Any]) -> Sampler[int] | None:
+        if self.args.group_by_length:
+            lengths = getattr(eval_dataset, "lengths", None)
+            if lengths is not None:
+                return LengthGroupedSampler(
+                    self.args.eval_batch_size,
+                    dataset=eval_dataset,
+                    lengths=lengths,
+                )
+        return super()._get_eval_sampler(eval_dataset)
 
     def get_train_dataloader(self) -> DataLoader[Any]:
         return self._use_spawn_workers(super().get_train_dataloader())

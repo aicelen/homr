@@ -327,7 +327,7 @@ def distort_image(image: NDArray, allow_occlusions: bool = False) -> NDArray:
         image = apply_text_injection(image)
 
     # Document degradation
-    image = apply_augraphy(image)
+    # image = apply_augraphy(image)
 
     # Local contrast
     image = apply_clahe(image, p=0.1)

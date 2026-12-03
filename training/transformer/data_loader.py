@@ -43,6 +43,7 @@ class DataLoader:
         config: Config,
         is_validation: bool = False,
         cache_dir: str | None = None,
+        lengths: list[int] | None = None,
     ) -> None:
         """
         cache_dir: stores the prepared validation images, so that every epoch
@@ -52,6 +53,7 @@ class DataLoader:
         self.vocab = Vocabulary()
         self.config = config
         self.is_validation = is_validation
+        self.lengths = lengths
         self.cache_dir = cache_dir if is_validation else None
         if self.cache_dir:
             os.makedirs(self.cache_dir, exist_ok=True)
@@ -133,11 +135,12 @@ class DataLoader:
         return prepare_for_tensor(img)
 
 
-def _filter_valid_samples(samples: list[str]) -> list[str]:
+def _filter_valid_samples(samples: list[str]) -> tuple[list[str], list[int]]:
     # Filter out samples whose notes require more than the allowed number of ledger lines.
     # MuseScore in these cases might decide to change the clef and then we get a mismatch
     # between what is visible on the image and the ground truth
     valid_samples: list[str] = []
+    lengths: list[int] = []
     filter_count = 0
     too_long_count = 0
     for entry in samples:
@@ -150,12 +153,13 @@ def _filter_valid_samples(samples: list[str]) -> list[str]:
             filter_count += 1
             continue
         valid_samples.append(entry)
+        lengths.append(len(tokens))
 
     if filter_count > 0:
         eprint(f"Filtered out {filter_count} samples with too many ledger lines")
     if too_long_count > 0:
         eprint(f"Filtered out {too_long_count} samples with sequences longer than max_seq_len")
-    return valid_samples
+    return valid_samples, lengths
 
 
 def load_dataset(
@@ -164,10 +168,12 @@ def load_dataset(
     val_split: float = 0.0,
     validation_cache_dir: str | None = None,
 ) -> dict[str, Any]:
-    samples = _filter_valid_samples(samples)
+    samples, lengths = _filter_valid_samples(samples)
     val_idx = int(len(samples) * val_split)
     training_list = samples[val_idx:]
     validation_list = samples[:val_idx]
+    training_lengths = lengths[val_idx:]
+    validation_lengths = lengths[:val_idx]
 
     eprint(
         "Training with "
@@ -180,6 +186,7 @@ def load_dataset(
             training_list,
             config,
             is_validation=False,
+            lengths=training_lengths,
         ),
         "train_list": training_list,
         "validation": DataLoader(
@@ -187,6 +194,7 @@ def load_dataset(
             config,
             is_validation=True,
             cache_dir=validation_cache_dir,
+            lengths=validation_lengths,
         ),
         "validation_list": validation_list,
     }
