@@ -63,7 +63,12 @@ def _get_annotation_font_paths() -> list[str]:
 def apply_text_injection(image: NDArray) -> NDArray:
     """Inject random alphanumeric fragments to simulate score annotations."""
     h, w = image.shape[:2]
-    pil_img = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)).convert("RGBA")
+    is_gray = image.ndim == 2
+    pil_img = (
+        Image.fromarray(image, mode="L")
+        if is_gray
+        else Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)).convert("RGBA")
+    )
     font_paths = _get_annotation_font_paths()
     chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -96,11 +101,19 @@ def apply_text_injection(image: NDArray) -> NDArray:
         gray_val = int(np.random.uniform(20, 80))
         opacity = int(np.random.uniform(0.6, 0.9) * 255)
 
-        text_layer = Image.new("RGBA", pil_img.size, (255, 255, 255, 0))
-        draw = ImageDraw.Draw(text_layer)
-        draw.text((x, y), text, fill=(gray_val, gray_val, gray_val, opacity), font=font)
-        pil_img = Image.alpha_composite(pil_img, text_layer)
+        if is_gray:
+            mask = Image.new("L", pil_img.size, 0)
+            draw = ImageDraw.Draw(mask)
+            draw.text((x, y), text, fill=opacity, font=font)
+            pil_img.paste(gray_val, mask=mask)
+        else:
+            text_layer = Image.new("RGBA", pil_img.size, (255, 255, 255, 0))
+            draw = ImageDraw.Draw(text_layer)
+            draw.text((x, y), text, fill=(gray_val, gray_val, gray_val, opacity), font=font)
+            pil_img = Image.alpha_composite(pil_img, text_layer)
 
+    if is_gray:
+        return np.array(pil_img)
     result_bgr: NDArray = cv2.cvtColor(np.array(pil_img.convert("RGB")), cv2.COLOR_RGB2BGR)
     return result_bgr
 
@@ -143,7 +156,7 @@ def random_staff_crop(image: NDArray, crop_info: dict) -> NDArray:
 
 
 def read_image_to_ndarray(path: str) -> NDArray:
-    img: NDArray = cv2.imread(path, cv2.IMREAD_COLOR_BGR)  # type: ignore
+    img: NDArray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)  # type: ignore
     if img is None:
         raise ValueError("Failed to read image from " + path)
     return img
@@ -211,13 +224,20 @@ def apply_background_augmentation(image: NDArray) -> NDArray:
     textures = _get_texture_paths()
     if textures and np.random.random() < 0.70:
         tex_path = str(np.random.choice(textures))
-        tex = cv2.imread(tex_path)
-        if tex is not None:
-            if tex.ndim == 2:
-                tex = cv2.cvtColor(tex, cv2.COLOR_GRAY2BGR)
-            th, tw = tex.shape[:2]
-            tiled = np.tile(tex, (-(-h // th), -(-w // tw), 1))[:h, :w].astype(np.float32)
-            img_f = img_f * ink_mask + tiled * (1.0 - ink_mask)
+        if image.ndim == 2:
+            tex = cv2.imread(tex_path, cv2.IMREAD_GRAYSCALE)
+            if tex is not None:
+                th, tw = tex.shape[:2]
+                tiled = np.tile(tex, (-(-h // th), -(-w // tw)))[:h, :w].astype(np.float32)
+                img_f = img_f * ink_mask + tiled * (1.0 - ink_mask)
+        else:
+            tex = cv2.imread(tex_path)
+            if tex is not None:
+                if tex.ndim == 2:
+                    tex = cv2.cvtColor(tex, cv2.COLOR_GRAY2BGR)
+                th, tw = tex.shape[:2]
+                tiled = np.tile(tex, (-(-h // th), -(-w // tw), 1))[:h, :w].astype(np.float32)
+                img_f = img_f * ink_mask + tiled * (1.0 - ink_mask)
 
     # Gradient shading: linear + radial, ±10 and ±6 luma units
     xg, yg = _gradient_grids(h, w)
@@ -227,7 +247,7 @@ def apply_background_augmentation(image: NDArray) -> NDArray:
     shading = (gx * xg + gy * yg + radial).astype(np.float32)
     img_f += shading[:, :, np.newaxis] if image.ndim == 3 else shading
 
-    # Per-channel color cast (BGR order: B ±6, G ±3, R ±4)
+    # Per-channel color cast (BGR order: B ±6, G ±3, R ±4), or scalar luma shift in grayscale
     if image.ndim == 3:
         cast = np.array(
             [
@@ -238,6 +258,8 @@ def apply_background_augmentation(image: NDArray) -> NDArray:
             dtype=np.float32,
         )
         img_f += cast[np.newaxis, np.newaxis, :]
+    else:
+        img_f += np.float32(np.random.uniform(-4.0, 4.0))
 
     return np.clip(img_f, 0, 255).astype(np.uint8)
 

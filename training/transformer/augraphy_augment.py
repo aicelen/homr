@@ -244,6 +244,8 @@ def apply_augraphy(image: NDArray) -> NDArray:
         augmented: NDArray = result["output"] if isinstance(result, dict) else result
         if augmented is None or augmented.shape[:2] != image.shape[:2]:
             return image
+        if image.ndim == 2 and augmented.ndim == 3:
+            augmented = cv2.cvtColor(augmented, cv2.COLOR_BGR2GRAY)
         if augmented.dtype != np.uint8:
             augmented = np.clip(augmented, 0, 255).astype(np.uint8)
         return augmented

@@ -120,7 +120,7 @@ while not done:
     print("==========================================")
     print()
     for image_path, tokens in batch:
-        image = cv2.imread(image_path)
+        image = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
         if image is None:
             raise ValueError("Failed to read " + image_path)
         if not args.no_augmentation:
